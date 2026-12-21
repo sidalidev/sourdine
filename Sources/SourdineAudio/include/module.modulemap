@@ -1,0 +1,5 @@
+module SourdineAudio {
+    header "sourdine_audio.h"
+    header "sourdine_io.h"
+    export *
+}

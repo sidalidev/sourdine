@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: Tests, release build, repository checks
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Sound, driver and decision tests
+        run: swift test --skip SourdineLiveTests
+      - name: The driver under the memory and thread checkers
+        run: |
+          swift test --sanitize=address --filter DriverTests
+          swift test --sanitize=thread --filter DriverTests
+      - name: Release build, signed ad hoc
+        run: |
+          brew install librsvg
+          SOURDINE_IDENTITY= scripts/build.sh
+          swift test --filter BundleTests
+      - name: No personal path, authorship text or long dash
+        run: |
+          if git grep -nIiE '/Users/[A-Za-z]+/|@gmail\.com|cla[u]de|co-authored-b[y]|generated (by|with) a[i]\b|chatgp[t]'; then exit 1; fi
+          if git grep -nI "$(printf '\342\200\224')" -- '*.md'; then echo "Long dash in the docs"; exit 1; fi
+      - name: Changelog entry for this version
+        run: grep -qE "^## $(sed 's/\./\\./g' VERSION)([[:space:]]|$)" CHANGELOG.md || { echo "CHANGELOG.md has no entry for $(cat VERSION)"; exit 1; }
