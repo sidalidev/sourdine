@@ -20,11 +20,15 @@ DRIVER="$APP/Contents/Resources/Sourdine.driver"
 
 echo "Building Sourdine $VERSION ($BUILD_NUMBER)"
 swift build -c release --arch arm64 --arch x86_64 ${TEAM_FLAG[@]+"${TEAM_FLAG[@]}"} >/dev/null
-BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Sourdine"
+BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+BIN="$BIN_DIR/Sourdine"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$DRIVER/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Library/LaunchAgents" "$DRIVER/Contents/MacOS"
 cp "$BIN" "$APP/Contents/MacOS/Sourdine"
+# The keeper: starts Sourdine with your session and again if something stops it (a launch agent).
+cp "$BIN_DIR/SourdineKeeper" "$APP/Contents/MacOS/SourdineKeeper"
+cp packaging/dev.sidali.sourdine.keeper.plist "$APP/Contents/Library/LaunchAgents/"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" packaging/Info.plist > "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 cp packaging/alert.wav "$APP/Contents/Resources/alert.wav"
@@ -56,6 +60,7 @@ else
   sign() { codesign --force -s - "$@"; }
 fi
 sign "$DRIVER"
+sign --identifier dev.sidali.sourdine.keeper "$APP/Contents/MacOS/SourdineKeeper"
 sign --entitlements packaging/Sourdine.entitlements "$APP"
 codesign --verify --deep --strict "$APP"
 echo "Built $APP ($(lipo -archs "$APP/Contents/MacOS/Sourdine"))"

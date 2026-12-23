@@ -54,6 +54,10 @@ ditto -x -k "$TMP/Sourdine.zip" "$TMP/app"
 
 DEST="/Applications"
 [ -w "$DEST" ] || { DEST="$HOME/Applications"; mkdir -p "$DEST"; }
+# Tell the keeper an installer is at work, so it doesn't start the old Sourdine again in the meantime.
+NOTES="$HOME/Library/Application Support/Sourdine"
+mkdir -p "$NOTES"
+printf '{"reason":"install","at":"%s"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$NOTES/quit.json"
 osascript -e 'quit app id "dev.sidali.sourdine"' >/dev/null 2>&1 || true
 rm -rf "$DEST/Sourdine.app"
 ditto "$TMP/app/Sourdine.app" "$DEST/Sourdine.app"

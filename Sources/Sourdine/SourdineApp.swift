@@ -17,14 +17,15 @@ struct SourdineApp: App {
         MenuBarExtra {
             PanelView(model: model)
         } label: {
-            Image(systemName: Self.symbol(model.state))
-                .accessibilityLabel(PanelView.headline(model.state))
+            Image(systemName: Self.symbol(model.state, model.sight, stopped: model.stop != nil))
+                .accessibilityLabel(PanelView.headline(model.state, model.sight))
         }
         .menuBarExtraStyle(.window)
     }
 
-    static func symbol(_ state: Guard.Snapshot) -> String {
-        if !state.asks.isEmpty { return "ear.trianglebadge.exclamationmark" }
+    static func symbol(_ state: Guard.Snapshot, _ sight: Lookout.Snapshot = .init(), stopped: Bool = false) -> String {
+        if !state.asks.isEmpty || !sight.asks.isEmpty || stopped { return "ear.trianglebadge.exclamationmark" }
+        if sight.cameraOn { return "video.fill" }
         if state.listeners.contains(where: { $0.hears == .voice }) { return "ear.badge.waveform" }
         return "ear"
     }

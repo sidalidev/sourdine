@@ -1,4 +1,5 @@
 import CoreAudio
+import SourdineCore
 import XCTest
 
 /// Loads the driver the way Core Audio does: from its bundle, through its Info.plist.
@@ -20,5 +21,20 @@ final class BundleTests: XCTestCase {
         XCTAssertNotNil(driver)
         let nothing = CFUUIDGetUUIDBytes(CFUUIDCreate(nil))
         XCTAssertNotEqual(unknown.pointee.pointee.QueryInterface(instance, nothing, &driver), 0)
+    }
+
+    /// The keeper's launch agent points at a program that is really in the app.
+    func testTheKeeperIsInTheApp() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let app = root.appendingPathComponent("build/Sourdine.app")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: app.path), "run scripts/build.sh first")
+        let plist = app.appendingPathComponent("Contents/Library/LaunchAgents/\(Keeper.label).plist")
+        let agent = try XCTUnwrap(NSDictionary(contentsOf: plist) as? [String: Any])
+        XCTAssertEqual(agent["Label"] as? String, Keeper.label)
+        XCTAssertEqual(agent["AssociatedBundleIdentifiers"] as? [String], [Keeper.bundleIdentifier])
+        let program = try XCTUnwrap(agent["BundleProgram"] as? String)
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: app.appendingPathComponent(program).path))
+        let keepAlive = try XCTUnwrap(agent["KeepAlive"] as? [String: Bool])
+        XCTAssertEqual(keepAlive["SuccessfulExit"], false, "brought back when stopped, not after leaving on purpose")
     }
 }

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0
+
+### New
+- The camera: the moment an app turns it on, Sourdine says which one. Allow it, or Block it: Sourdine quits it now and every time it tries again, and macOS asks you before giving it the camera again.
+- The screen: an app taking pictures of your screen (a recording, screen sharing, screenshots) is named the same way, with the same two choices.
+- Sourdine comes back by itself. A small keeper starts it with your session and again within seconds if something stops it; Sourdine then tells you who stopped it, or that it was forced.
+- History shows the microphone, the camera and the screen together.
+- `Sourdine --sightings 60` shows what Sourdine sees of the camera and the screen, live.
+
+### Changed
+- Opening at login goes through the keeper. Login Items lists it under Sourdine.
+- "Quit Sourdine" in the menu really quits: the keeper waits for your next session.
+
+### Known issues
+- An app macOS doesn't check, or whose answer macOS remembers, is named as Sourdine's best guess, or only as "an app".
+- Sourdine sees the camera or a picture of the screen a fraction of a second after it starts: a blocked app may get its first frame before it is quit.
+- Seeing who uses the camera and the screen needs an administrator account.
+
 ## 0.1.0
 
 ### New

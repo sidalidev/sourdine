@@ -10,8 +10,13 @@ public struct Visit: Codable, Equatable, Identifiable, Sendable {
     public var end: Date?
     /// What it heard. nil: nothing, because you hadn't chosen yet.
     public var choice: Choice?
+    /// nil for the microphone: visits written before Sourdine watched anything else.
+    public var sensor: Sensor?
+    /// Camera and screen: what Sourdine did about it.
+    public var verdict: Verdict?
 
-    public init(id: UUID = UUID(), name: String, key: String, path: String, start: Date, end: Date? = nil, choice: Choice?) {
+    public init(id: UUID = UUID(), name: String, key: String, path: String, start: Date, end: Date? = nil, choice: Choice?,
+                sensor: Sensor? = nil, verdict: Verdict? = nil) {
         self.id = id
         self.name = name
         self.key = key
@@ -19,7 +24,11 @@ public struct Visit: Codable, Equatable, Identifiable, Sendable {
         self.start = start
         self.end = end
         self.choice = choice
+        self.sensor = sensor == .microphone ? nil : sensor
+        self.verdict = verdict
     }
+
+    public var watched: Sensor { sensor ?? .microphone }
 }
 
 /// Who listened these last 30 days. Names and times only, never sound, and only on this Mac.
@@ -30,16 +39,46 @@ public struct History: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// For showing several lists together.
+    public init(visits: [Visit]) { self.visits = visits }
+
     public mutating func open(_ visit: Visit) {
         visits.insert(visit, at: 0)
         trim(now: visit.start)
     }
 
     /// Short breaks in the same listening (a call reconnecting) count as one visit.
-    public mutating func reopen(key: String, now: Date, within seconds: TimeInterval = 15) -> UUID? {
-        guard let i = visits.firstIndex(where: { $0.key == key }), let end = visits[i].end, now.timeIntervalSince(end) < seconds else { return nil }
+    public mutating func reopen(key: String, sensor: Sensor = .microphone, now: Date, within seconds: TimeInterval = 15) -> UUID? {
+        guard let i = visits.firstIndex(where: { $0.key == key && $0.watched == sensor }), let end = visits[i].end,
+              now.timeIntervalSince(end) < seconds else { return nil }
         visits[i].end = nil
         return visits[i].id
+    }
+
+    /// A picture of the screen: pictures a few minutes apart belong to the same visit.
+    public mutating func touch(_ visit: Visit, within seconds: TimeInterval = 300) {
+        if let i = visits.firstIndex(where: { $0.key == visit.key && $0.watched == visit.watched }), let end = visits[i].end,
+           visit.start.timeIntervalSince(end) < seconds {
+            visits[i].end = max(end, visit.start)
+            if let verdict = visit.verdict { visits[i].verdict = verdict }
+            return
+        }
+        var new = visit
+        new.end = new.end ?? new.start
+        open(new)
+    }
+
+    /// A visit opened by mistake: Sourdine didn't know yet who it was.
+    public mutating func remove(_ id: UUID) { visits.removeAll { $0.id == id } }
+
+    public mutating func update(_ id: UUID, verdict: Verdict?) {
+        guard let i = visits.firstIndex(where: { $0.id == id }) else { return }
+        visits[i].verdict = verdict
+    }
+
+    /// Visits of the microphone, or of the camera and the screen: each part of Sourdine keeps its own file.
+    public static func merged(_ lists: [History]) -> [Visit] {
+        lists.flatMap(\.visits).sorted { $0.start > $1.start }
     }
 
     public mutating func close(_ id: UUID, at date: Date) {

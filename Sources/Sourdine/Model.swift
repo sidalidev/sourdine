@@ -11,52 +11,84 @@ final class Model {
     static let shared = Model()
     nonisolated static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
-    enum Page: Equatable { case main, history, app(Guard.Row) }
+    enum Page: Equatable { case main, history, app(Guard.Row), sight(Sighting) }
 
     var page = Page.main
     private(set) var state = Guard.Snapshot()
+    /// The camera and the screen.
+    private(set) var sight = Lookout.Snapshot()
+    /// The last time something stopped Sourdine, until you have seen it.
+    private(set) var stop: Keeper.Stop?
+    private(set) var stopCount = 0
     var notice: String?
-    var launchAtLogin = SMAppService.mainApp.status == .enabled
+    var launchAtLogin = KeeperLink.isOn
+    var keeperNeedsApproval = KeeperLink.needsApproval
     var alertSound = UserDefaults.standard.object(forKey: "alertSound") as? Bool ?? true {
         didSet { UserDefaults.standard.set(alertSound, forKey: "alertSound") }
     }
     private(set) var installing = false
 
     @ObservationIgnored private let watcher = Guard()
+    @ObservationIgnored private let lookout = Lookout()
     @ObservationIgnored private lazy var alerts = AlertWindow(model: self)
     @ObservationIgnored private var announced: Set<String> = []
 
     /// Real use. Previews and screenshots only call `show`.
     func start() {
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            stop = KeeperLink.begin()
+            stopCount = KeeperLink.stops.count
+            KeeperLink.takeOverTheLoginItem()
+            openAtLoginTheFirstTime()
+            launchAtLogin = KeeperLink.isOn
+            keeperNeedsApproval = KeeperLink.needsApproval
+        }
         watcher.onChange = { [weak self] in self?.show($0, live: true) }
         watcher.start()
+        lookout.onChange = { [weak self] in self?.show($0, live: true) }
+        lookout.start()
         Updater.shared.start()
-        openAtLoginTheFirstTime()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { Model.shared.watcher.stop() }
+            MainActor.assumeIsolated {
+                Model.shared.watcher.stop()
+                Model.shared.lookout.stop()
+                KeeperLink.end()
+            }
         }
+        if stop != nil { announce() }
     }
 
     /// A guard that doesn't start with the Mac guards nothing: from its first start, Sourdine opens at
-    /// login. Only once, so the switch in the panel stays yours.
+    /// login, through its keeper. Only once, so the switch in the panel stays yours.
     private func openAtLoginTheFirstTime() {
-        guard Bundle.main.bundleURL.pathExtension == "app", !UserDefaults.standard.bool(forKey: "openedAtLoginOnce") else { return }
+        guard !UserDefaults.standard.bool(forKey: "openedAtLoginOnce") else { return }
         UserDefaults.standard.set(true, forKey: "openedAtLoginOnce")
-        if !launchAtLogin { setLaunchAtLogin(true) }
+        if !KeeperLink.isOn { setLaunchAtLogin(true) }
     }
 
     func show(_ snapshot: Guard.Snapshot, live: Bool = false) {
         state = snapshot
         if case .app(let row) = page, let now = snapshot.listeners.first(where: { $0.handle == row.handle }) { page = .app(now) }
         guard live else { return }
-        let waiting = Set(snapshot.asks.map(\.handle))
+        announce()
+        if snapshot.driver == .waitingForPermission { askForTheMicrophone() }
+    }
+
+    func show(_ snapshot: Lookout.Snapshot, live: Bool = false) {
+        sight = snapshot
+        guard live else { return }
+        announce()
+    }
+
+    /// A new alert rings once; the window goes away when nothing is left to decide.
+    private func announce() {
+        let waiting = Set(state.asks.map { "mic/\($0.handle)" } + sight.asks.map(\.id) + (stop.map { ["stop/\($0.id)"] } ?? []))
         if !waiting.subtracting(announced).isEmpty {
             if alertSound { Chime.play() }
             alerts.show()
         }
         if waiting.isEmpty { alerts.hide() }
         announced = waiting
-        if snapshot.driver == .waitingForPermission { askForTheMicrophone() }
     }
 
     // MARK: Choices
@@ -74,8 +106,43 @@ final class Model {
     func dismiss(_ row: Guard.Row) { watcher.dismiss(row.handle) }
     func setGuarding(_ on: Bool) { watcher.setGuarding(on) }
     func setSource(_ uid: String) { watcher.setSource(uid) }
-    func clearHistory() { watcher.clearHistory() }
-    func acceptChangedChoices() { watcher.acceptChangedChoices() }
+    func clearHistory() {
+        watcher.clearHistory()
+        lookout.clearHistory()
+    }
+
+    func acceptChangedChoices() {
+        watcher.acceptChangedChoices()
+        lookout.acceptChangedChoices()
+    }
+
+    // MARK: Camera and screen
+
+    func decide(_ sighting: Sighting, _ verdict: Verdict, onlyThisTime: Bool = false) {
+        lookout.decide(sighting, verdict, remember: !onlyThisTime)
+    }
+
+    func dismiss(_ sighting: Sighting) { lookout.dismiss(sighting) }
+    func set(_ rule: WatchRule, _ verdict: Verdict) { lookout.set(rule, verdict) }
+    func forget(_ rule: WatchRule) { lookout.forget(rule) }
+
+    func openPrivacySettings(_ sensor: Sensor) {
+        let pane = sensor == .camera ? "Privacy_Camera" : sensor == .screen ? "Privacy_ScreenCapture" : "Privacy_Microphone"
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
+    }
+
+    // MARK: When something stops Sourdine
+
+    func dismissStop() {
+        stop = nil
+        stopCount = 0
+        KeeperLink.forgetStops()
+        announce()
+    }
+
+    func quitFromMenu() { KeeperLink.quitFromMenu() }
+
+    func approveKeeper() { SMAppService.openSystemSettingsLoginItems() }
 
     func quit(_ row: Guard.Row) {
         if row.identity.isApp, let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.path == row.identity.path }) {
@@ -87,11 +154,12 @@ final class Model {
 
     func setLaunchAtLogin(_ on: Bool) {
         do {
-            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            try KeeperLink.setOn(on)
         } catch {
             notice = "Could not change the login item. \(error.localizedDescription)"
         }
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        launchAtLogin = KeeperLink.isOn
+        keeperNeedsApproval = KeeperLink.needsApproval
     }
 
     // MARK: The Sourdine microphone

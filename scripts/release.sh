@@ -30,7 +30,7 @@ fi
 
 VERSION="$VERSION" scripts/build.sh
 # The driver only obeys the app when both carry the maintainer's Developer ID.
-for signed in build/Sourdine.app build/Sourdine.app/Contents/Resources/Sourdine.driver; do
+for signed in build/Sourdine.app build/Sourdine.app/Contents/Resources/Sourdine.driver build/Sourdine.app/Contents/MacOS/SourdineKeeper; do
   codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = "AFZ3KWB56Q"' "$signed" \
     || { echo "$signed isn't signed with the Developer ID of team AFZ3KWB56Q." >&2; exit 1; }
 done

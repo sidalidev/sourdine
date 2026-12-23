@@ -11,6 +11,7 @@ struct PanelView: View {
             case .main: main
             case .history: HistoryView(model: model)
             case .app(let row): DossierView(model: model, row: row)
+            case .sight(let sighting): DossierView(model: model, row: sighting.asRow, sighting: sighting)
             }
         }
         .padding(Tokens.padding)
@@ -21,26 +22,38 @@ struct PanelView: View {
 
     @ViewBuilder private var main: some View {
         let state = model.state
+        let sight = model.sight
         header(state)
 
-        if state.choicesWereChanged {
+        if let stop = model.stop {
+            Card(tint: .warning) {
+                Text(StopCard.headline(stop)).font(Tokens.Text.name)
+                Text(StopCard.detail(stop) + " It came back by itself.")
+                    .font(Tokens.Text.small).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Got it") { model.dismissStop() }.buttonStyle(QuietButton())
+            }
+        }
+        if model.keeperNeedsApproval {
+            Card(tint: .slate) {
+                Text("Let Sourdine start with your Mac").font(Tokens.Text.name)
+                Text("macOS wants your OK for its keeper, the small part that starts Sourdine and brings it back if something stops it.")
+                    .font(Tokens.Text.small).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Open Login Items") { model.approveKeeper() }.buttonStyle(MainButton())
+            }
+        }
+        if state.choicesWereChanged || sight.choicesWereChanged {
             Card(tint: .warning) {
                 Text("Another program changed your choices, so Sourdine threw them away. It asks about each app again.")
                     .font(Tokens.Text.small)
                 Button("Got it") { model.acceptChangedChoices() }.buttonStyle(QuietButton())
             }
         }
-        if let problem = state.problem ?? model.notice {
+        if let problem = state.problem ?? model.notice ?? sight.blind {
             Text(problem).font(Tokens.Text.small).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
         }
 
         if state.listeners.isEmpty {
-            HStack(spacing: Tokens.smallGap) {
-                Image(systemName: "moon.zzz").foregroundStyle(.secondary)
-                Text("No app is listening to your microphone.").foregroundStyle(.secondary)
-            }
-            .font(Tokens.Text.body)
-            .padding(.vertical, Tokens.tinyGap)
+            quiet("moon.zzz", "No app is listening to your microphone.")
         } else {
             Heading("Listening now")
             ForEach(state.listeners) { row in
@@ -48,17 +61,31 @@ struct PanelView: View {
             }
         }
 
+        if sight.now.isEmpty {
+            quiet("video.slash", "Camera off. Nobody is looking at your screen.")
+        } else {
+            Heading(sight.cameraOn ? "Camera and screen" : "Your screen")
+            ForEach(sight.now) { sighting in
+                SightRow(sighting: sighting, choose: { model.decide(sighting, $0) }) { model.page = .sight(sighting) }
+            }
+        }
+
         if state.guarding { microphoneCard(state) }
 
-        // The ones listening right now are already above, with the same control.
+        // The ones in use right now are already above, with the same control.
         let others = state.rules.filter { rule in !state.listeners.contains { $0.identity.key == rule.identity.key } }
-        if !others.isEmpty {
+        let watchOthers = sight.rules.filter { rule in !sight.now.contains { $0.identity.key == rule.identity.key && $0.sensor == rule.sensor } }
+        if !others.isEmpty || !watchOthers.isEmpty {
             Heading("Your choices")
-            Scrolling(limit: Tokens.listHeight / 2, count: others.count) {
+            Scrolling(limit: Tokens.listHeight / 2, count: others.count + watchOthers.count) {
                 VStack(spacing: Tokens.smallGap) {
                     ForEach(others) { rule in
                         RuleRow(rule: rule, last: state.visits.first { $0.key == rule.identity.key }.map { $0.end ?? Date() }, driver: state.driver,
                                 choose: { model.set(rule, $0) }, forget: { model.forget(rule) })
+                    }
+                    ForEach(watchOthers) { rule in
+                        WatchRuleRow(rule: rule, last: sight.visits.first { $0.key == rule.identity.key && $0.watched == rule.sensor }.map { $0.end ?? Date() },
+                                     choose: { model.set(rule, $0) }, forget: { model.forget(rule) })
                     }
                 }
             }
@@ -66,6 +93,15 @@ struct PanelView: View {
 
         Divider()
         footer(state)
+    }
+
+    private func quiet(_ symbol: String, _ text: String) -> some View {
+        HStack(spacing: Tokens.smallGap) {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 18)
+            Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Tokens.Text.body)
+        .padding(.vertical, 2)
     }
 
     private func header(_ state: Guard.Snapshot) -> some View {
@@ -76,13 +112,21 @@ struct PanelView: View {
                 .overlay { Image(systemName: "ear").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.cream) }
             VStack(alignment: .leading, spacing: 2) {
                 Text("Sourdine").font(Tokens.Text.title)
-                Text(Self.headline(state)).font(Tokens.Text.small).foregroundStyle(.secondary)
+                Text(Self.headline(state, model.sight)).font(Tokens.Text.small).foregroundStyle(.secondary)
             }
             Spacer()
             Toggle("Guard the microphone", isOn: Binding(get: { state.guarding }, set: { model.setGuarding($0) }))
                 .toggleStyle(.switch).labelsHidden().tint(.slate)
                 .help(state.guarding ? "Every new app hears silence until you choose" : "Sourdine only watches")
         }
+    }
+
+    static func headline(_ state: Guard.Snapshot, _ sight: Lookout.Snapshot) -> String {
+        if sight.cameraOn {
+            let users = sight.now.filter { $0.sensor == .camera && !$0.unknown }.map(\.identity.name)
+            return users.count == 1 ? "Camera on: \(users[0])" : "Your camera is on"
+        }
+        return headline(state)
     }
 
     static func headline(_ state: Guard.Snapshot) -> String {
@@ -156,7 +200,7 @@ struct PanelView: View {
                 .font(Tokens.Text.small)
             }
             HStack {
-                Button { model.page = .history } label: { Label("Who listened", systemImage: "clock") }
+                Button { model.page = .history } label: { Label("History", systemImage: "clock") }
                     .buttonStyle(.borderless)
                 Spacer()
                 Menu {
@@ -167,7 +211,7 @@ struct PanelView: View {
                     if state.driver != .missing { Button("Remove the Sourdine microphone…") { model.removeMicrophone() } }
                     Link("How it works", destination: URL(string: "https://github.com/sidalidev/sourdine#how-it-works")!)
                     Divider()
-                    Button("Quit Sourdine") { NSApp.terminate(nil) }
+                    Button("Quit Sourdine") { model.quitFromMenu() }
                 } label: { Text("More") }
                     .menuStyle(.borderlessButton).fixedSize()
             }
@@ -323,24 +367,25 @@ extension Choice {
 struct HistoryView: View {
     let model: Model
 
+    private var visits: [Visit] { History.merged([model.state.visits, model.sight.visits].map(History.init(visits:))) }
+
     var body: some View {
-        BackHeader(title: "Who listened") { model.page = .main }
-        if model.state.visits.isEmpty {
-            Text("Nobody yet. Every app that listens will show up here, with the time and what it heard.")
+        BackHeader(title: "History") { model.page = .main }
+        if visits.isEmpty {
+            Text("Nobody yet. Every app that listens, turns the camera on or takes pictures of your screen shows up here, with the time.")
                 .font(Tokens.Text.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
-            Scrolling(limit: Tokens.listHeight, count: model.state.visits.count * 2) {
+            Scrolling(limit: Tokens.listHeight, count: visits.count * 2) {
                 VStack(alignment: .leading, spacing: Tokens.smallGap) {
                     ForEach(days, id: \.day) { group in
                         Heading(Spoken.day(group.day))
                         ForEach(group.visits) { visit in
                             HStack(spacing: Tokens.smallGap) {
                                 AppIcon(path: visit.path, size: 20)
+                                    .overlay(alignment: .bottomTrailing) { if visit.watched != .microphone { SensorBadge(sensor: visit.watched, size: 11) } }
                                 Text(visit.name).font(Tokens.Text.small).lineLimit(1)
                                 Spacer(minLength: Tokens.smallGap)
-                                Image(systemName: (visit.choice ?? .mute).symbol).font(Tokens.Text.tiny)
-                                    .foregroundStyle(visit.choice == .allow ? Color.voiceText : .secondary)
-                                    .help(visit.choice == .allow ? "It heard your voice" : visit.choice == .jam ? "It heard a murmur" : "It heard silence")
+                                outcome(visit)
                                 Text(Spoken.visit(visit)).font(Tokens.Text.tiny).foregroundStyle(.secondary).monospacedDigit()
                             }
                         }
@@ -356,8 +401,20 @@ struct HistoryView: View {
     }
 
     private var days: [(day: Date, visits: [Visit])] {
-        Dictionary(grouping: model.state.visits.prefix(300)) { Calendar.current.startOfDay(for: $0.start) }
+        Dictionary(grouping: visits.prefix(300)) { Calendar.current.startOfDay(for: $0.start) }
             .map { ($0.key, $0.value) }.sorted { $0.0 > $1.0 }
+    }
+
+    @ViewBuilder private func outcome(_ visit: Visit) -> some View {
+        if visit.watched == .microphone {
+            Image(systemName: (visit.choice ?? .mute).symbol).font(Tokens.Text.tiny)
+                .foregroundStyle(visit.choice == .allow ? Color.voiceText : .secondary)
+                .help(visit.choice == .allow ? "It heard your voice" : visit.choice == .jam ? "It heard a murmur" : "It heard silence")
+        } else {
+            Image(systemName: visit.verdict == .block ? "hand.raised.fill" : visit.watched.symbol).font(Tokens.Text.tiny)
+                .foregroundStyle(visit.verdict == .block ? Color.warning : .secondary)
+                .help(visit.verdict == .block ? "Stopped by Sourdine" : visit.watched == .camera ? "Used the camera" : "Took pictures of the screen")
+        }
     }
 }
 

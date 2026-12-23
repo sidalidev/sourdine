@@ -53,17 +53,28 @@ private struct AlertStack: View {
     let model: Model
 
     var body: some View {
+        let mic = Array(model.state.asks.prefix(3))
+        let sights = Array(model.sight.asks.prefix(max(0, 3 - mic.count)))
+        let total = model.state.asks.count + model.sight.asks.count
         VStack(spacing: Tokens.smallGap) {
-            ForEach(model.state.asks.prefix(3)) { row in
+            if let stop = model.stop {
+                StopCard(stop: stop, count: model.stopCount) { model.dismissStop() }
+            }
+            ForEach(mic) { row in
                 AlertCard(row: row, driver: model.state.driver, silenced: model.state.listeners.filter(\.silencedByAnother).map(\.identity.name),
                           choose: { model.decide(row, $0, onlyThisTime: $1) }, dismiss: { model.dismiss(row) })
             }
-            if model.state.asks.count > 3 {
-                Text("and \(model.state.asks.count - 3) more").font(Tokens.Text.tiny).foregroundStyle(.secondary)
+            ForEach(sights) { sighting in
+                SightCard(sighting: sighting, choose: { model.decide(sighting, $0, onlyThisTime: $1) }, dismiss: { model.dismiss(sighting) },
+                          settings: { model.openPrivacySettings(sighting.sensor) })
+            }
+            if total > mic.count + sights.count {
+                Text("and \(total - mic.count - sights.count) more").font(Tokens.Text.tiny).foregroundStyle(.secondary)
             }
         }
         .fixedSize()
-        .onChange(of: model.state.asks.count) { AlertStack.resize() }
+        .onChange(of: total) { AlertStack.resize() }
+        .onChange(of: model.stop?.id) { AlertStack.resize() }
     }
 
     /// Keeps the window's top edge in place when a card leaves.

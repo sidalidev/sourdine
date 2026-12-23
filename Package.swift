@@ -15,7 +15,12 @@ let package = Package(
         ),
         // Decisions, rules, history, update checks: no audio, no interface.
         .target(name: "SourdineCore"),
-        .executableTarget(name: "Sourdine", dependencies: ["SourdineCore", "SourdineAudio", "SourdineDriver"]),
+        // Notes who sent a signal to stop the app.
+        .target(name: "SourdineSignals"),
+        .executableTarget(name: "Sourdine", dependencies: ["SourdineCore", "SourdineAudio", "SourdineDriver", "SourdineSignals"],
+                          linkerSettings: [.linkedFramework("CoreMediaIO")]),
+        // Starts Sourdine with your session and again if something stops it. Copied into the app by scripts/build.sh.
+        .executableTarget(name: "SourdineKeeper", dependencies: ["SourdineCore"]),
         // A program that listens, to try Sourdine out. Not part of the app.
         .executableTarget(name: "FakeListener"),
         .testTarget(name: "SourdineAudioTests", dependencies: ["SourdineAudio", "SourdineDriver", "SourdineCore"]),

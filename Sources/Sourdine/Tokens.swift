@@ -40,6 +40,8 @@ extension Color {
     /// Behind white symbols and labels, the same in light and dark.
     static let voiceFill = Color(red: 0x2F / 255, green: 0x7D / 255, blue: 0x55 / 255)
     static let murmurFill = Color(red: 0xA8 / 255, green: 0x5F / 255, blue: 0x14 / 255)
+    /// Behind "Block": Sourdine stops the app.
+    static let blockFill = Color(red: 0xB9 / 255, green: 0x3E / 255, blue: 0x2A / 255)
     /// Text about an app that hears you.
     static let voiceText = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua

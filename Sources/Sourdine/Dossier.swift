@@ -87,7 +87,8 @@ struct Dossier: Equatable, Sendable {
         lines.append("Identity: \(row.identity.key)")
         if let opener = row.openedBy { lines.append("Opened by: \(opener)") }
         if let started = row.started { lines.append("Running since: \(started.formatted(date: .abbreviated, time: .standard))") }
-        lines.append("Listening since: \(row.since.formatted(date: .abbreviated, time: .standard))")
+        let watched = row.handle.hasPrefix("camera/") || row.handle.hasPrefix("screen/")
+        lines.append("\(watched ? "Seen since" : "Listening since"): \(row.since.formatted(date: .abbreviated, time: .standard))")
         if let installed { lines.append("On this Mac since: \(installed.formatted(date: .abbreviated, time: .shortened))") }
         if let downloadedWith { lines.append("Downloaded with: \(downloadedWith)") }
         lines.append("Starts by itself: \(startsByItself.isEmpty ? "no" : startsByItself.joined(separator: ", "))")
@@ -100,6 +101,8 @@ struct Dossier: Equatable, Sendable {
 struct DossierView: View {
     let model: Model
     let row: Guard.Row
+    /// When it is about the camera or the screen instead of the microphone.
+    var sighting: Sighting? = nil
     var inPanel = true
     @State private var dossier: Dossier?
     @State private var copied = false
@@ -116,16 +119,25 @@ struct DossierView: View {
                     if !inPanel { Text(row.identity.name).font(Tokens.Text.alertTitle) }
                     Label(AlertCard.signature(row.identity.trust), systemImage: row.identity.trust.canBeRemembered ? "checkmark.seal" : "exclamationmark.triangle.fill")
                         .font(Tokens.Text.small).foregroundStyle(row.identity.trust.canBeRemembered ? .secondary : Color.warning)
-                    Text(model.state.listeners.contains { $0.handle == row.handle } ? ListenerRow.hearing(now) : "Not listening any more")
-                        .font(Tokens.Text.small).foregroundStyle(now.hears == .voice ? Color.voiceText : .secondary)
+                    if let sighting {
+                        Text(sighting.headline).font(Tokens.Text.small).foregroundStyle(.secondary)
+                    } else {
+                        Text(model.state.listeners.contains { $0.handle == row.handle } ? ListenerRow.hearing(now) : "Not listening any more")
+                            .font(Tokens.Text.small).foregroundStyle(now.hears == .voice ? Color.voiceText : .secondary)
+                    }
                 }
                 Spacer(minLength: 0)
-                ChoicePicker(choice: model.state.rules.first { $0.identity.key == row.identity.key }?.choice ?? now.choice,
-                             canJam: model.state.driver == .ready && !now.direct) { model.decide(now, $0) }
+                if let sighting {
+                    let current = model.sight.rules.first { $0.identity.key == sighting.identity.key && $0.sensor == sighting.sensor }?.verdict ?? sighting.verdict
+                    VerdictPicker(verdict: current, sensor: sighting.sensor, canBlock: sighting.canBeBlocked) { model.decide(sighting, $0) }
+                } else {
+                    ChoicePicker(choice: model.state.rules.first { $0.identity.key == row.identity.key }?.choice ?? now.choice,
+                                 canJam: model.state.driver == .ready && !now.direct) { model.decide(now, $0) }
+                }
             }
             VStack(alignment: .leading, spacing: Tokens.smallGap) {
                 fact("Where", row.identity.path)
-                if row.executable != row.identity.path, !row.executable.isEmpty { fact("Listens through", (row.executable as NSString).lastPathComponent) }
+                if sighting == nil, row.executable != row.identity.path, !row.executable.isEmpty { fact("Listens through", (row.executable as NSString).lastPathComponent) }
                 if let opener = row.openedBy { fact("Opened by", opener) }
                 if let started = row.started { fact("Running", "since \(started.formatted(date: .abbreviated, time: .shortened))") }
                 if let dossier {
@@ -173,9 +185,9 @@ struct DossierView: View {
 enum DossierWindow {
     private static var windows: [String: NSWindow] = [:]
 
-    static func open(_ row: Guard.Row) {
+    static func open(_ row: Guard.Row, sighting: Sighting? = nil) {
         if let window = windows[row.handle] { window.orderFrontRegardless(); return }
-        let content = DossierView(model: .shared, row: row, inPanel: false).padding(20).frame(width: 440)
+        let content = DossierView(model: .shared, row: row, sighting: sighting, inPanel: false).padding(20).frame(width: 440)
         let window = NSWindow(contentViewController: NSHostingController(rootView: content))
         window.title = row.identity.name
         window.styleMask = [.titled, .closable]

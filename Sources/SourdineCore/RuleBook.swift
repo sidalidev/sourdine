@@ -39,7 +39,20 @@ public struct RuleBook: Sendable {
 
     // MARK: File
 
-    private struct Sealed: Codable {
+    public typealias Failure = Seal.Failure
+
+    public func sealed(with key: SymmetricKey) throws -> Data { try Seal.close(sorted, with: key) }
+
+    public init(sealed data: Data, with key: SymmetricKey) throws {
+        for rule in try Seal.open([Rule].self, from: data, with: key) where rule.identity.trust.canBeRemembered {
+            rules[rule.identity.key] = rule
+        }
+    }
+}
+
+/// A list of choices in a file, with a code that only the holder of the key can make (HMAC-SHA256).
+public enum Seal {
+    private struct File: Codable {
         var version = 1
         var rules: Data
         var seal: Data
@@ -47,21 +60,19 @@ public struct RuleBook: Sendable {
 
     public enum Failure: Error { case brokenSeal }
 
-    public func sealed(with key: SymmetricKey) throws -> Data {
+    public static func close<T: Encodable>(_ value: T, with key: SymmetricKey) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        let body = try encoder.encode(sorted)
-        return try encoder.encode(Sealed(rules: body, seal: Data(HMAC<SHA256>.authenticationCode(for: body, using: key))))
+        let body = try encoder.encode(value)
+        return try encoder.encode(File(rules: body, seal: Data(HMAC<SHA256>.authenticationCode(for: body, using: key))))
     }
 
-    public init(sealed data: Data, with key: SymmetricKey) throws {
+    public static func open<T: Decodable>(_ type: T.Type, from data: Data, with key: SymmetricKey) throws -> T {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let file = try decoder.decode(Sealed.self, from: data)
+        let file = try decoder.decode(File.self, from: data)
         guard HMAC<SHA256>.isValidAuthenticationCode(file.seal, authenticating: file.rules, using: key) else { throw Failure.brokenSeal }
-        for rule in try decoder.decode([Rule].self, from: file.rules) where rule.identity.trust.canBeRemembered {
-            rules[rule.identity.key] = rule
-        }
+        return try decoder.decode(T.self, from: file.rules)
     }
 }

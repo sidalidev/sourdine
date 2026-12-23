@@ -18,6 +18,8 @@ struct Store {
 
     private var rulesFile: URL { folder.appendingPathComponent("choices.json") }
     private var historyFile: URL { folder.appendingPathComponent("history.json") }
+    private var watchRulesFile: URL { folder.appendingPathComponent("camera-and-screen.json") }
+    private var watchHistoryFile: URL { folder.appendingPathComponent("camera-and-screen-history.json") }
 
     // MARK: Choices
 
@@ -40,23 +42,66 @@ struct Store {
         try? data.write(to: rulesFile, options: .atomic)
     }
 
+    /// The camera and the screen: the same seal, a file of their own.
+    enum LoadedWatch { case fine(WatchBook), changedByAnotherProgram }
+
+    func loadWatchRules() -> LoadedWatch {
+        guard let data = try? Data(contentsOf: watchRulesFile) else { return .fine(WatchBook()) }
+        guard let key = sealKey(), let book = try? WatchBook(sealed: data, with: key) else {
+            let kept = folder.appendingPathComponent("camera-and-screen-refused.json")
+            try? FileManager.default.removeItem(at: kept)
+            try? FileManager.default.moveItem(at: watchRulesFile, to: kept)
+            return .changedByAnotherProgram
+        }
+        return .fine(book)
+    }
+
+    func save(_ book: WatchBook) {
+        guard let key = sealKey(), let data = try? book.sealed(with: key) else { return }
+        try? data.write(to: watchRulesFile, options: .atomic)
+    }
+
     // MARK: History
 
-    func loadHistory() -> History {
+    func loadHistory() -> History { loadHistory(from: historyFile) }
+    func loadWatchHistory() -> History { loadHistory(from: watchHistoryFile) }
+
+    private func loadHistory(from file: URL) -> History {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let data = try? Data(contentsOf: historyFile), var history = try? decoder.decode(History.self, from: data) else { return History() }
-        let lastSeen = (try? FileManager.default.attributesOfItem(atPath: historyFile.path)[.modificationDate] as? Date) ?? Date()
+        guard let data = try? Data(contentsOf: file), var history = try? decoder.decode(History.self, from: data) else { return History() }
+        let lastSeen = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date) ?? Date()
         history.closeAll(at: lastSeen)
         history.trim(now: Date())
         return history
     }
 
-    func save(_ history: History) {
+    func save(_ history: History) { save(history, to: historyFile) }
+    func saveWatchHistory(_ history: History) { save(history, to: watchHistoryFile) }
+
+    private func save(_ history: History, to file: URL) {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        try? encoder.encode(history).write(to: historyFile, options: .atomic)
+        try? encoder.encode(history).write(to: file, options: .atomic)
     }
+
+    // MARK: Notes for the keeper
+
+    var notes: URL { folder }
+
+    func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? Data(contentsOf: folder.appendingPathComponent(name))).flatMap { try? decoder.decode(T.self, from: $0) }
+    }
+
+    func write<T: Encodable>(_ value: T, _ name: String) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try? encoder.encode(value).write(to: folder.appendingPathComponent(name), options: .atomic)
+    }
+
+    func remove(_ name: String) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
 
     // MARK: Seal
 
