@@ -27,7 +27,9 @@ struct Store {
 
     func loadRules() -> Loaded {
         guard let data = try? Data(contentsOf: rulesFile) else { return .fine(RuleBook()) }
-        guard let key = sealKey(), let book = try? RuleBook(sealed: data, with: key) else {
+        // No key (not the app itself, or the Keychain said no): ask again, and leave the file alone.
+        guard let key = sealKey() else { return .fine(RuleBook()) }
+        guard let book = try? RuleBook(sealed: data, with: key) else {
             // Keep the refused file: it can tell what tried to change it.
             let kept = folder.appendingPathComponent("choices-refused.json")
             try? FileManager.default.removeItem(at: kept)
@@ -47,7 +49,8 @@ struct Store {
 
     func loadWatchRules() -> LoadedWatch {
         guard let data = try? Data(contentsOf: watchRulesFile) else { return .fine(WatchBook()) }
-        guard let key = sealKey(), let book = try? WatchBook(sealed: data, with: key) else {
+        guard let key = sealKey() else { return .fine(WatchBook()) }
+        guard let book = try? WatchBook(sealed: data, with: key) else {
             let kept = folder.appendingPathComponent("camera-and-screen-refused.json")
             try? FileManager.default.removeItem(at: kept)
             try? FileManager.default.moveItem(at: watchRulesFile, to: kept)
@@ -105,17 +108,78 @@ struct Store {
 
     // MARK: Seal
 
-    /// A random key in the login Keychain. macOS only gives it back to an app with Sourdine's signature.
+    /// The key, in the login Keychain: macOS only gives it back to an app with Sourdine's signature.
+    /// Only the app itself uses it. A key made by any other program (a test, a build run from a
+    /// terminal) would trust that program, and that program could then sign choices of its own.
+    ///
+    /// Since 0.2.1 the key has a new name. Earlier ones could, on a Mac where Sourdine's tests had run,
+    /// also be read by Apple's test runner: at the first start, the choices move to a new key that only
+    /// Sourdine can read, and each old key is deleted once its choices have moved.
+    private static let service = "dev.sidali.sourdine"
+    private static let account = "seal-2"
+    private static let oldAccounts = ["seal", "choices-seal"]
+    private static let lock = NSLock()
+
+    static var isTheApp: Bool { Bundle.main.bundleIdentifier == "dev.sidali.sourdine" && Bundle.main.bundleURL.pathExtension == "app" }
+
     private func sealKey() -> SymmetricKey? {
         if let givenKey { return givenKey }
-        let item: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "dev.sidali.sourdine", kSecAttrAccount: "choices-seal"]
+        guard Self.isTheApp else { return nil }
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        switch Self.readKey(Self.account) {
+        case .found(let key): return key
+        case .failed: return nil
+        case .missing: break
+        }
+        let new = SymmetricKey(size: .bits256)
+        guard Self.addKey(new, Self.account) else { return nil }
+        for old in Self.oldAccounts {
+            var read = Self.quietly { Self.readKey(old) }
+            // macOS wants to ask you: then ask, once. Losing your choices would be worse.
+            if case .failed = read { read = Self.readKey(old) }
+            guard case .found(let key) = read else { continue }
+            reseal(from: key, to: new)
+            // Only once its choices have moved: a key that couldn't be read stays, with what it sealed.
+            _ = Self.quietly { SecItemDelete(Self.query(old) as CFDictionary) }
+        }
+        return new
+    }
+
+    /// Both files of choices, from one key to another. A file the old key doesn't open stays as it is,
+    /// and is refused at the next start like any file another program changed.
+    func reseal(from old: SymmetricKey, to new: SymmetricKey) {
+        if let data = try? Data(contentsOf: rulesFile), let book = try? RuleBook(sealed: data, with: old), let again = try? book.sealed(with: new) {
+            try? again.write(to: rulesFile, options: .atomic)
+        }
+        if let data = try? Data(contentsOf: watchRulesFile), let book = try? WatchBook(sealed: data, with: old), let again = try? book.sealed(with: new) {
+            try? again.write(to: watchRulesFile, options: .atomic)
+        }
+    }
+
+    private enum Read { case found(SymmetricKey), missing, failed }
+
+    private static func query(_ account: String) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
+    }
+
+    private static func readKey(_ account: String) -> Read {
         var found: CFTypeRef?
-        let status = SecItemCopyMatching(item.merging([kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]) { $1 } as CFDictionary, &found)
-        if status == errSecSuccess, let data = found as? Data, data.count == 32 { return SymmetricKey(data: data) }
-        guard status == errSecItemNotFound else { return nil }
-        let key = SymmetricKey(size: .bits256)
+        let status = SecItemCopyMatching(query(account).merging([kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]) { $1 } as CFDictionary, &found)
+        if status == errSecSuccess, let data = found as? Data, data.count == 32 { return .found(SymmetricKey(data: data)) }
+        return status == errSecItemNotFound ? .missing : .failed
+    }
+
+    private static func addKey(_ key: SymmetricKey, _ account: String) -> Bool {
         let data = key.withUnsafeBytes { Data($0) }
-        let added = SecItemAdd(item.merging([kSecValueData: data, kSecAttrLabel: "Sourdine: seal of your choices"]) { $1 } as CFDictionary, nil)
-        return added == errSecSuccess ? key : nil
+        let item = query(account).merging([kSecValueData: data, kSecAttrLabel: "Sourdine: seal of your choices"]) { $1 }
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// Without any dialog: where macOS would ask you, the call fails instead.
+    private static func quietly<T>(_ work: () -> T) -> T {
+        SecKeychainSetUserInteractionAllowed(false)
+        defer { SecKeychainSetUserInteractionAllowed(true) }
+        return work()
     }
 }

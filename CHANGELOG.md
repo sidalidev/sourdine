@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1
+
+### Changed
+- The seal of your choices moves to a new key that only Sourdine can read. The old one could also be read by Xcode's test runner, on a Mac where Sourdine's tests had run. Your choices move with it, then the old key is deleted.
+
+### Fixed
+- Only the app itself touches the Keychain and your choices: tests and builds run from a terminal leave them alone, so macOS never asks for your password because of them.
+
 ## 0.2.0
 
 ### New

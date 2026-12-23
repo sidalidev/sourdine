@@ -43,20 +43,23 @@ final class Lookout {
     private var published: Snapshot?
     private var started = false
 
+    /// Reads nothing yet: the files and the Keychain wait for `start`, so that building the interface
+    /// (for pictures, for tests) never touches your choices.
     init(store: Store = Store()) {
         self.store = store
-        var book = WatchBook()
-        switch store.loadWatchRules() {
-        case .fine(let loaded): book = loaded
-        case .changedByAnotherProgram: choicesWereChanged = true
-        }
-        state = Sightings(book: book, history: store.loadWatchHistory())
+        state = Sightings()
     }
 
     func start() {
         queue.async { [self] in
             guard !started else { return }
             started = true
+            var book = WatchBook()
+            switch store.loadWatchRules() {
+            case .fine(let loaded): book = loaded
+            case .changedByAnotherProgram: choicesWereChanged = true
+            }
+            state = Sightings(book: book, history: store.loadWatchHistory())
             tap.onMessage = { [weak self] in self?.read($0) }
             tap.onProblem = { [weak self] problem in
                 self?.blind = problem
