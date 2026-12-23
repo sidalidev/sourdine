@@ -6,9 +6,13 @@ import SourdineCore
 /// Two small files in Application Support: your choices (sealed) and the history.
 struct Store {
     let folder: URL
+    /// The tests bring a key of their own: only the app keeps one in the Keychain. A key made by
+    /// another program would trust that program, and macOS would ask for your password.
+    private let givenKey: SymmetricKey?
 
-    init(folder: URL? = nil) {
+    init(folder: URL? = nil, sealKey: SymmetricKey? = nil) {
         self.folder = folder ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Sourdine")
+        givenKey = sealKey
         try? FileManager.default.createDirectory(at: self.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
 
@@ -58,6 +62,7 @@ struct Store {
 
     /// A random key in the login Keychain. macOS only gives it back to an app with Sourdine's signature.
     private func sealKey() -> SymmetricKey? {
+        if let givenKey { return givenKey }
         let item: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "dev.sidali.sourdine", kSecAttrAccount: "choices-seal"]
         var found: CFTypeRef?
         let status = SecItemCopyMatching(item.merging([kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]) { $1 } as CFDictionary, &found)

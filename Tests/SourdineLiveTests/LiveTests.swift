@@ -1,4 +1,5 @@
 import CoreAudio
+import CryptoKit
 import SourdineCore
 import XCTest
 @testable import Sourdine
@@ -46,7 +47,7 @@ final class LiveTests: XCTestCase {
     override func setUpWithError() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SOURDINE_LIVE"] == "1", "needs a real microphone")
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("sourdine-live-\(UUID().uuidString)")
-        guardian = Guard(store: Store(folder: folder))
+        guardian = Guard(store: Store(folder: folder, sealKey: SymmetricKey(size: .bits256)))
         guardian.onChange = { [weak self] in self?.state = $0 }
         guardian.start()
         wait(1)
