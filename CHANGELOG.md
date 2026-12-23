@@ -9,6 +9,7 @@
 - Apps that go straight to the real microphone are stopped before the first sample.
 - Investigate: place, signature, who opened it, whether it starts by itself, current connections, and a report to copy.
 - Who listened these last 30 days, on this Mac only.
+- Opens at login from the first start, so the guard is there before any app. One switch turns it off.
 - Automatic updates from GitHub, signed with Ed25519 and checked before install.
 
 ### Known issues

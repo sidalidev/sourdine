@@ -31,9 +31,18 @@ final class Model {
         watcher.onChange = { [weak self] in self?.show($0, live: true) }
         watcher.start()
         Updater.shared.start()
+        openAtLoginTheFirstTime()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Model.shared.watcher.stop() }
         }
+    }
+
+    /// A guard that doesn't start with the Mac guards nothing: from its first start, Sourdine opens at
+    /// login. Only once, so the switch in the panel stays yours.
+    private func openAtLoginTheFirstTime() {
+        guard Bundle.main.bundleURL.pathExtension == "app", !UserDefaults.standard.bool(forKey: "openedAtLoginOnce") else { return }
+        UserDefaults.standard.set(true, forKey: "openedAtLoginOnce")
+        if !launchAtLogin { setLaunchAtLogin(true) }
     }
 
     func show(_ snapshot: Guard.Snapshot, live: Bool = false) {
